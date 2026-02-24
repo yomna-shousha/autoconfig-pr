@@ -117,6 +117,32 @@ GROUP BY closed_outcome;
 
 ---
 
+## DESCRIBE Queries for All `workers_ci_pg` Tables
+
+Run these on Townlake to get the full schema of every table:
+
+```sql
+DESCRIBE workers_ci_pg.public.builds;
+DESCRIBE workers_ci_pg.public.build_artifacts;
+DESCRIBE workers_ci_pg.public.build_benchmarks;
+DESCRIBE workers_ci_pg.public.build_errors;
+DESCRIBE workers_ci_pg.public.build_hardware;
+DESCRIBE workers_ci_pg.public.build_images;
+DESCRIBE workers_ci_pg.public.build_settings;
+DESCRIBE workers_ci_pg.public.build_tokens;
+DESCRIBE workers_ci_pg.public.build_trigger_metadata;
+DESCRIBE workers_ci_pg.public.pull_requests;
+DESCRIBE workers_ci_pg.public.pull_request_comments;
+DESCRIBE workers_ci_pg.public.repo_connections;
+DESCRIBE workers_ci_pg.public.triggers;
+DESCRIBE workers_ci_pg.public.environment_variables;
+DESCRIBE workers_ci_pg.public.cloudchamber_apps;
+DESCRIBE workers_ci_pg.public.examples;
+DESCRIBE workers_ci_pg.public.account_limits;
+```
+
+---
+
 ## Access Pending
 
 | Table | Link |
