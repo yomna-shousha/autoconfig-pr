@@ -135,23 +135,24 @@ LIMIT 20
 ```
 </details>
 
-| Split Pattern | Count | % |
-| --- | --- | --- |
-| **100/0** | 29,679 | **24.1%** |
-| 90/10 | 25,544 | 20.75% |
-| 99/1 | 15,292 | 12.42% |
-| 75/25 | 14,536 | 11.81% |
-| 50/50 | 14,170 | 11.51% |
-| 97/3 | 7,826 | 6.36% |
-| 80/20 | 5,293 | 4.3% |
-| 95/5 | 2,984 | 2.42% |
-| 60/40 | 2,693 | 2.19% |
+| Split Pattern | Count | % | Use Case |
+| --- | --- | --- | --- |
+| **90/10** | 29,142 | **20.95%** | Safe rollout |
+| **100/0** | 27,704 | **19.92%** | Staged (abandoned?) |
+| 75/25 | 17,299 | 12.44% | Gradual rollout |
+| 99/1 | 16,238 | 11.68% | Canary |
+| 50/50 | 16,140 | 11.61% | A/B testing |
+| 97/3 | 9,551 | 6.87% | Canary |
+| 80/20 | 5,458 | 3.92% | Gradual rollout |
+| 99.5/0.5 | 4,628 | 3.33% | Cautious canary |
+| 95/5 | 3,349 | 2.41% | Canary |
+| 60/40 | 2,777 | 2.0% | Gradual rollout |
 
 **Key observations:**
-- **100/0 is #1 (24.1%)** - These are staged but never rolled out (abandoned attempts)
-- **90/10 is #2 (20.75%)** - Most popular actual gradual rollout pattern
-- 99/1 and 97/3 are popular canary patterns (people who understand the feature use it correctly)
-- 50/50 (11.51%) suggests A/B testing use cases
+- **90/10 is #1 (21%)** - Most popular pattern for safe rollouts
+- **100/0 is #2 (20%)** - Staged but never rolled out (abandoned attempts)
+- Canary patterns (99/1, 97/3, 99.5/0.5) are popular - users understand cautious rollouts
+- 50/50 (11.6%) suggests A/B testing use cases
 
 ### Finding 4: Most Gradual Deployments Never Complete
 
