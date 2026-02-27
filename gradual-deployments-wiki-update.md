@@ -357,6 +357,155 @@ ORDER BY 1
 
 ---
 
+## Finding 8: Dashboard vs Wrangler/API Usage
+
+<details>
+<summary>Query: Source breakdown for gradual deployments</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT d.deployment_id, d.account_id, d.source
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.deployment_id, d.account_id, d.source
+  HAVING COUNT(b.branch_id) > 1
+)
+SELECT 
+  source,
+  COUNT(DISTINCT account_id) as unique_accounts,
+  COUNT(DISTINCT deployment_id) as deployments
+FROM gradual_deps
+GROUP BY source
+ORDER BY deployments DESC
+```
+</details>
+
+| Source | Unique Accounts | Deployments | % of Deployments | Avg per Account |
+| --- | --- | --- | --- | --- |
+| **wrangler** | 279 | 57,661 | **46.5%** | 207 |
+| **release_manager** | 87 | 31,834 | **25.7%** | 366 |
+| **api** | 42 | 22,619 | **18.2%** | 538 |
+| **dash** | 3,422 | 12,065 | **9.7%** | 3.5 |
+| terraform | 6 | 128 | 0.1% | 21 |
+
+**Key insights:**
+- **Dashboard has the most accounts (3,422)** but only **9.7% of deployments**
+- **Dashboard users average only 3.5 gradual deployments** - casual/one-time users
+- **Wrangler/API users average 200-538 deployments** - power users with CI/CD pipelines
+- **90% of gradual deployments happen outside the dashboard** (Wrangler, API, release_manager)
+
+---
+
+## Finding 9: Top Contract Customers Using Gradual Deployments
+
+<details>
+<summary>Query: Contract customers by source</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT d.deployment_id, d.account_id, d.source
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.deployment_id, d.account_id, d.source
+  HAVING COUNT(b.branch_id) > 1
+)
+SELECT 
+  c.sf_name,
+  g.source,
+  COUNT(DISTINCT g.deployment_id) as gradual_deployments
+FROM gradual_deps g
+JOIN `cloudflare-bi`.`ida_base`.`customer` c 
+  ON g.account_id = c.account_id
+WHERE c.customer_type = 'contract'
+GROUP BY c.sf_name, g.source
+ORDER BY gradual_deployments DESC
+LIMIT 50
+```
+</details>
+
+### Top API Users (Programmatic)
+| Customer | Deployments |
+| --- | --- |
+| Canva Pty Ltd | 10,090 |
+| Delivery Hero SE | 7,623 |
+| Verisoul, Inc. | 1,795 |
+| Productboard, Inc. | 938 |
+
+### Top Wrangler Users (CLI)
+| Customer | Deployments |
+| --- | --- |
+| GitLab, Inc | 7,322 |
+| Intuition Machines, Inc. | 6,985 |
+| Gusto, Inc. | 4,264 |
+| Ramp Business Corporation | 2,712 |
+| BillionBrains Garage Ventures Limited | 2,275 |
+| IKEA IT Aktiebolag | 2,160 |
+| Block, Inc. | 1,756 |
+| GitBook | 1,659 |
+| OT Technology Inc. | 1,574 |
+| Shopify Inc | 1,542 |
+
+### Top Dashboard Users (UI)
+| Customer | Deployments |
+| --- | --- |
+| OpenRouter, Inc. | 322 |
+| Features and Labels | 300 |
+| Alchemy Insights, Inc | 275 |
+| Together AI | 237 |
+| GL Software Pte Ltd | 161 |
+| BillionBrains Garage Ventures Limited | 159 |
+
+**Key insight:** Enterprise customers overwhelmingly prefer **Wrangler/API** over the dashboard. Only a handful use the dashboard UI, and even then with much lower volume.
+
+---
+
+## Finding 10: Amplitude UI Analysis
+
+<details>
+<summary>Query: Workers deployment events in Amplitude</summary>
+
+```sql
+SELECT 
+  event_type,
+  COUNT(DISTINCT user_id) as unique_users,
+  COUNT(*) as total_events
+FROM `cloudflare-bi`.`amplitude_raw`.`amplitude_export`
+WHERE event_date >= '2024-12-01'
+  AND event_type IN (
+    'list worker versions',
+    'select version', 
+    'deploy worker versions',
+    'upload worker version'
+  )
+GROUP BY 1
+ORDER BY unique_users DESC
+```
+</details>
+
+| Event | Unique Users | Total Events | Events per User |
+| --- | --- | --- | --- |
+| `select version` | 1,222 | 31,086 | 25 |
+| `list worker versions` | 65 | 141,986 | 2,184 |
+| `upload worker version` | 43 | 9,130 | 212 |
+| `deploy worker versions` | **17** | **2,372** | 139 |
+
+**Only 17 unique users have done gradual deployments via the dashboard UI** since Dec 2024. Those 17 users are power users averaging 139 deployments each.
+
+### Dashboard vs Total Comparison
+
+| Metric | Dashboard (Amplitude) | All Sources (BigQuery) |
+| --- | --- | --- |
+| Gradual deployments | 2,372 | ~124,000 |
+| % of total | **~2%** | 100% |
+
+**98% of gradual deployments happen outside the dashboard.**
+
+---
+
 ## Conclusions
 
 ### Problem 1: Feature Awareness - ✅ VALIDATED
@@ -370,9 +519,17 @@ ORDER BY 1
 - **BUT:** 48.3% of users come back and use it again
 - **AND:** Users who engage correctly use the right patterns (90/10, 95.8% current→new)
 
+### Problem 3: Dashboard Adoption - ✅ VALIDATED
+- **Only 9.7% of gradual deployments** come from the dashboard
+- **Only 17 unique users** have used the dashboard for gradual deployments
+- **Dashboard users average 3.5 deployments** vs 200+ for Wrangler/API users
+- Enterprise customers overwhelmingly prefer Wrangler/API
+
 ### Recommendations
 1. **Discoverability**: Surface gradual deployments more prominently in the deployment UI
 2. **Completion flow**: Add prompts/reminders to complete rollouts that are stuck
 3. **Onboarding**: Add tooltips explaining the workflow when users start a gradual deployment
-4. **Enterprise outreach**: Consider targeted enablement for contract customers
+4. **Enterprise outreach**: Consider targeted enablement for contract customers (who mostly use Wrangler/API)
 5. **Investigate drop-off**: Why do 51.7% only try once? What's the barrier to repeat usage?
+6. **Dashboard UX**: Investigate why power users prefer Wrangler/API over dashboard - is the UI too cumbersome?
+7. **Talk to customers**: Reach out to top users (GitLab, Canva, Gusto, Intuition Machines) to understand their workflows
