@@ -491,18 +491,17 @@ ORDER BY unique_users DESC
 | `select version` | 1,222 | 31,086 | 25 |
 | `list worker versions` | 65 | 141,986 | 2,184 |
 | `upload worker version` | 43 | 9,130 | 212 |
-| `deploy worker versions` | **17** | **2,372** | 139 |
+| `deploy worker versions` | 17 | 2,372 | 139 |
 
-**Only 17 unique users have done gradual deployments via the dashboard UI** since Dec 2024. Those 17 users are power users averaging 139 deployments each.
+> **Note:** Amplitude shows only 17 unique users and 2,372 events, while BigQuery shows 3,422 accounts and 12,065 dashboard deployments. This discrepancy suggests **Amplitude tracking may be incomplete** for gradual deployments. The BigQuery `source` field is more reliable.
 
-### Dashboard vs Total Comparison
+### Summary
 
-| Metric | Dashboard (Amplitude) | All Sources (BigQuery) |
-| --- | --- | --- |
-| Gradual deployments | 2,372 | ~124,000 |
-| % of total | **~2%** | 100% |
+Based on BigQuery data:
+- **Dashboard**: 3,422 accounts, 12,065 deployments (9.7%)
+- **Wrangler/API/Other**: 90.3% of gradual deployments
 
-**98% of gradual deployments happen outside the dashboard.**
+**90% of gradual deployments happen outside the dashboard.**
 
 ---
 
@@ -520,9 +519,9 @@ ORDER BY unique_users DESC
 - **AND:** Users who engage correctly use the right patterns (90/10, 95.8% current→new)
 
 ### Problem 3: Dashboard Adoption - ✅ VALIDATED
-- **Only 9.7% of gradual deployments** come from the dashboard
-- **Only 17 unique users** have used the dashboard for gradual deployments
-- **Dashboard users average 3.5 deployments** vs 200+ for Wrangler/API users
+- **Only 9.7% of gradual deployments** come from the dashboard (12,065 out of 124K)
+- **3,422 accounts** have used dashboard, but average only **3.5 deployments each**
+- **Wrangler/API users average 200-538 deployments** - power users prefer CLI/programmatic access
 - Enterprise customers overwhelmingly prefer Wrangler/API
 
 ### Recommendations
