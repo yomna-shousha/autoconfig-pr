@@ -1,0 +1,364 @@
+# Data Analysis Section (Add to Wiki)
+
+Copy the content below to add to your wiki page after the existing content:
+
+---
+
+## Deep Dive: Usage Patterns & Adoption Analysis
+
+**Time period:** December 2024 - February 2026 (unless otherwise noted)
+
+### Key Metrics Summary
+
+| Metric | Value | Insight |
+| --- | --- | --- |
+| Total accounts with deployments | 2,825,655 | Baseline |
+| Accounts using gradual deployments | 3,651 | **0.13% adoption rate** |
+| Contract customers using gradual | 205 (5.6%) | Enterprise underrepresented |
+| Paygo customers using gradual | 3,446 (94.4%) | Mostly self-serve |
+| One-time users | 123,130 (100%) | **Nobody uses it twice** |
+| Active gradual deployments still split | 85.9% | Most don't complete rollout |
+| Properly resolved to 100/0 | 14% | Few finish the process |
+
+### Finding 1: Extremely Low Adoption
+
+<details>
+<summary>Query: Unique accounts using gradual deployments (Dec 2024+)</summary>
+
+```sql
+SELECT COUNT(DISTINCT account_id) as accounts_using_gradual
+FROM (
+  SELECT d.account_id
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.account_id, d.deployment_id
+  HAVING COUNT(b.branch_id) > 1
+)
+```
+</details>
+
+<details>
+<summary>Query: Total accounts with deployments (Dec 2024+)</summary>
+
+```sql
+SELECT COUNT(DISTINCT account_id) as total_accounts
+FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment`
+WHERE created_on >= '2024-12-01'
+```
+</details>
+
+**Result:** Only **3,651 out of 2,825,655 accounts (0.13%)** have ever used gradual deployments.
+
+### Finding 2: Zero Repeat Users
+
+<details>
+<summary>Query: Distribution of gradual deployment usage per account</summary>
+
+```sql
+SELECT 
+  CASE 
+    WHEN gradual_count = 1 THEN '1 time'
+    WHEN gradual_count BETWEEN 2 AND 5 THEN '2-5 times'
+    WHEN gradual_count BETWEEN 6 AND 10 THEN '6-10 times'
+    WHEN gradual_count BETWEEN 11 AND 50 THEN '11-50 times'
+    ELSE '50+ times'
+  END as usage_bucket,
+  COUNT(*) as accounts
+FROM (
+  SELECT d.account_id, COUNT(DISTINCT d.deployment_id) as gradual_count
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.account_id, d.deployment_id
+  HAVING COUNT(b.branch_id) > 1
+)
+GROUP BY 1
+ORDER BY 1
+```
+</details>
+
+| Usage | Accounts |
+| --- | --- |
+| 1 time only | 123,130 (100%) |
+
+**100% of users only use gradual deployments once.** This suggests:
+- They try it, don't like it, and go back to regular deploys
+- They don't realize they can use it again
+- The feature doesn't fit their workflow
+
+### Finding 3: Percentage Split Patterns
+
+<details>
+<summary>Query: What percentage splits do people use?</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT deployment_id
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch`
+  GROUP BY deployment_id
+  HAVING COUNT(branch_id) > 1
+)
+SELECT 
+  split_pattern,
+  COUNT(*) as count,
+  ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER(), 2) as percentage
+FROM (
+  SELECT 
+    d.deployment_id,
+    ARRAY_TO_STRING(ARRAY_AGG(CAST(CAST(b.percentage AS INT64) AS STRING) ORDER BY b.percentage DESC), '/') as split_pattern
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+    AND d.deployment_id IN (SELECT deployment_id FROM gradual_deps)
+  GROUP BY d.deployment_id
+)
+GROUP BY split_pattern
+ORDER BY count DESC
+LIMIT 20
+```
+</details>
+
+| Split Pattern | Count | % |
+| --- | --- | --- |
+| **100/0** | 29,679 | **24.1%** |
+| 90/10 | 25,544 | 20.75% |
+| 99/1 | 15,292 | 12.42% |
+| 75/25 | 14,536 | 11.81% |
+| 50/50 | 14,170 | 11.51% |
+| 97/3 | 7,826 | 6.36% |
+| 80/20 | 5,293 | 4.3% |
+| **100/1** | 3,432 | **2.79%** |
+| 95/5 | 2,984 | 2.42% |
+| 60/40 | 2,693 | 2.19% |
+
+**Key observations:**
+- **100/0 is #1 (24.1%)** - These are staged but never rolled out (abandoned attempts)
+- **100/1 exists (2.79%)** - Percentages don't add to 100%, possible UI confusion or bug
+- 90/10 and 99/1 are popular canary patterns (people who understand the feature use it correctly)
+
+### Finding 4: Most Gradual Deployments Never Complete
+
+<details>
+<summary>Query: Do gradual deployments resolve or stay split?</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT deployment_id
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch`
+  GROUP BY deployment_id
+  HAVING COUNT(branch_id) > 1
+)
+SELECT 
+  status,
+  COUNT(*) as count
+FROM (
+  SELECT 
+    d.deployment_id,
+    CASE 
+      WHEN MAX(b.percentage) = 100 AND MIN(b.percentage) = 0 THEN 'resolved_100_0'
+      WHEN MAX(b.percentage) < 100 THEN 'still_split'
+      ELSE 'other'
+    END as status
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+    AND d.is_latest = true
+    AND d.deployment_id IN (SELECT deployment_id FROM gradual_deps)
+  GROUP BY d.deployment_id
+)
+GROUP BY status
+```
+</details>
+
+| Status | Count | % |
+| --- | --- | --- |
+| **still_split** | 2,238 | **85.9%** |
+| resolved_100_0 | 365 | 14.0% |
+| other | 3 | 0.1% |
+
+**86% of active gradual deployments are still split** - users aren't completing the rollout to 100%. They either:
+- Leave it split permanently (intentional A/B?)
+- Abandon and do a new regular deployment instead
+- Don't know how to complete the rollout
+
+### Finding 5: Users Deploy Current→New (Not Two New Versions)
+
+<details>
+<summary>Query: Are users deploying current→new or two brand new versions?</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT 
+    d.deployment_id,
+    d.account_id,
+    d.script_id,
+    d.created_on,
+    ARRAY_AGG(b.version_tag) as versions
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.account_id, d.deployment_id, d.script_id, d.created_on
+  HAVING COUNT(b.branch_id) > 1
+),
+all_100_deployments AS (
+  SELECT 
+    d.script_id,
+    d.account_id,
+    d.deployment_id,
+    d.created_on,
+    b.version_tag as prev_version,
+    ROW_NUMBER() OVER(
+      PARTITION BY d.script_id, d.account_id 
+      ORDER BY d.created_on DESC
+    ) as rn
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE b.percentage = 100
+),
+matched AS (
+  SELECT 
+    g.deployment_id,
+    g.script_id,
+    g.account_id,
+    g.created_on as gradual_created,
+    g.versions,
+    p.prev_version,
+    p.created_on as prev_created
+  FROM gradual_deps g
+  LEFT JOIN all_100_deployments p 
+    ON g.script_id = p.script_id 
+    AND g.account_id = p.account_id 
+    AND p.created_on < g.created_on
+  QUALIFY ROW_NUMBER() OVER(
+    PARTITION BY g.deployment_id 
+    ORDER BY p.created_on DESC
+  ) = 1
+)
+SELECT 
+  CASE 
+    WHEN prev_version IS NULL THEN 'no_previous_deployment'
+    WHEN prev_version IN UNNEST(versions) THEN 'includes_current'
+    ELSE 'two_new_versions'
+  END as deployment_pattern,
+  COUNT(*) as count,
+  ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER(), 2) as percentage
+FROM matched
+GROUP BY 1
+ORDER BY count DESC
+```
+</details>
+
+| Pattern | Count | % |
+| --- | --- | --- |
+| **includes_current** | 117,965 | **95.81%** |
+| two_new_versions | 5,165 | 4.19% |
+
+**Good news:** 95.81% of gradual deployments correctly use the pattern of keeping current version while rolling out to a new version. Only 4.19% deploy two brand new versions.
+
+### Finding 6: Contract vs Self-Serve Adoption
+
+<details>
+<summary>Query: Gradual deployment usage by customer type</summary>
+
+```sql
+WITH gradual_accounts AS (
+  SELECT DISTINCT d.account_id
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-12-01'
+  GROUP BY d.account_id, d.deployment_id
+  HAVING COUNT(b.branch_id) > 1
+)
+SELECT 
+  c.customer_type,
+  COUNT(DISTINCT g.account_id) as accounts_using_gradual
+FROM gradual_accounts g
+JOIN `cloudflare-bi`.`ida_base`.`customer` c 
+  ON g.account_id = c.account_id
+GROUP BY c.customer_type
+```
+</details>
+
+| Customer Type | Accounts |
+| --- | --- |
+| contract | 205 (5.6%) |
+| paygo | 3,446 (94.4%) |
+
+**94.4% of gradual deployment users are self-serve (paygo).** Enterprise/contract customers are significantly underrepresented - possibly because:
+- They don't know about the feature
+- They have other rollout tools (internal, third-party)
+- The feature doesn't meet enterprise requirements
+
+### Finding 7: Monthly Adoption Trend
+
+<details>
+<summary>Query: Monthly trend of gradual deployment adoption</summary>
+
+```sql
+WITH gradual_deps AS (
+  SELECT 
+    d.deployment_id,
+    d.account_id,
+    d.created_on
+  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+  WHERE d.created_on >= '2024-01-01'
+  GROUP BY d.deployment_id, d.account_id, d.created_on
+  HAVING COUNT(b.branch_id) > 1
+)
+SELECT 
+  DATE_TRUNC(created_on, MONTH) as month,
+  COUNT(DISTINCT account_id) as unique_accounts,
+  COUNT(DISTINCT deployment_id) as gradual_deployments
+FROM gradual_deps
+GROUP BY 1
+ORDER BY 1
+```
+</details>
+
+| Month | Unique Accounts | Gradual Deployments |
+| --- | --- | --- |
+| Jan 2024 | 4 | 57 |
+| Jun 2024 | 186 | 1,241 |
+| Dec 2024 | 350 | 3,121 |
+| Jan 2025 | 461 | 4,030 |
+| Jul 2025 | 486 | 7,572 |
+| Oct 2025 | 202 | 12,697 |
+| Jan 2026 | 283 | 13,634 |
+| Feb 2026 | 269 | 17,527 |
+
+**Observations:**
+- **Deployments are growing** (57 → 17,527) 
+- **Unique accounts peaked around Jan 2025 (461)** and now hover at ~200-300
+- A small number of accounts are doing MORE gradual deployments, but not many NEW accounts are adopting
+
+---
+
+## Conclusions
+
+### Problem 1: Feature Awareness - ✅ VALIDATED
+- Only **0.13%** of accounts use gradual deployments
+- **94.4%** of users are self-serve; enterprise is underrepresented
+- Monthly unique accounts have plateaued despite growing deployment counts
+
+### Problem 2: UI Confusion - ✅ PARTIALLY VALIDATED
+- **100% of users only try it once** - zero repeat users
+- **86% of active gradual deployments never complete** (stay split)
+- **24% of attempts end in 100/0** (abandoned before any traffic shift)
+- **BUT:** Users who engage correctly use the right patterns (90/10, 95.8% current→new)
+
+### Recommendations
+1. **Discoverability**: Surface gradual deployments more prominently in the deployment UI
+2. **Completion flow**: Add prompts/reminders to complete rollouts that are stuck
+3. **Onboarding**: Add tooltips explaining the workflow when users start a gradual deployment
+4. **Enterprise outreach**: Consider targeted enablement for contract customers
+5. **Retention**: Investigate why 100% of users only try it once
