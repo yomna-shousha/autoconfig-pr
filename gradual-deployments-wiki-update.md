@@ -144,14 +144,14 @@ LIMIT 20
 | 50/50 | 14,170 | 11.51% |
 | 97/3 | 7,826 | 6.36% |
 | 80/20 | 5,293 | 4.3% |
-| **100/1** | 3,432 | **2.79%** |
 | 95/5 | 2,984 | 2.42% |
 | 60/40 | 2,693 | 2.19% |
 
 **Key observations:**
 - **100/0 is #1 (24.1%)** - These are staged but never rolled out (abandoned attempts)
-- **100/1 exists (2.79%)** - Percentages don't add to 100%, possible UI confusion or bug
-- 90/10 and 99/1 are popular canary patterns (people who understand the feature use it correctly)
+- **90/10 is #2 (20.75%)** - Most popular actual gradual rollout pattern
+- 99/1 and 97/3 are popular canary patterns (people who understand the feature use it correctly)
+- 50/50 (11.51%) suggests A/B testing use cases
 
 ### Finding 4: Most Gradual Deployments Never Complete
 
