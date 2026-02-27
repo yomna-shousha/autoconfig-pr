@@ -16,7 +16,9 @@ Copy the content below to add to your wiki page after the existing content:
 | Accounts using gradual deployments | 3,651 | **0.13% adoption rate** |
 | Contract customers using gradual | 205 (5.6%) | Enterprise underrepresented |
 | Paygo customers using gradual | 3,446 (94.4%) | Mostly self-serve |
-| One-time users | 123,130 (100%) | **Nobody uses it twice** |
+| One-time users | 1,888 (51.7%) | About half try once |
+| Repeat users (2-5 times) | 1,304 (35.7%) | Strong repeat usage |
+| Power users (11+ times) | 300 (8.2%) | Heavy adopters exist |
 | Active gradual deployments still split | 85.9% | Most don't complete rollout |
 | Properly resolved to 100/0 | 14% | Few finish the process |
 
@@ -51,7 +53,7 @@ WHERE created_on >= '2024-12-01'
 
 **Result:** Only **3,651 out of 2,825,655 accounts (0.13%)** have ever used gradual deployments.
 
-### Finding 2: Zero Repeat Users
+### Finding 2: Repeat Usage Distribution
 
 <details>
 <summary>Query: Distribution of gradual deployment usage per account</summary>
@@ -67,27 +69,38 @@ SELECT
   END as usage_bucket,
   COUNT(*) as accounts
 FROM (
-  SELECT d.account_id, COUNT(DISTINCT d.deployment_id) as gradual_count
-  FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
-  JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
-    ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
-  WHERE d.created_on >= '2024-12-01'
-  GROUP BY d.account_id, d.deployment_id
-  HAVING COUNT(b.branch_id) > 1
+  SELECT 
+    account_id, 
+    COUNT(*) as gradual_count
+  FROM (
+    SELECT d.account_id, d.deployment_id
+    FROM `cloudflare-bi`.`edgeworker_raw`.`worker_deployment` d
+    JOIN `cloudflare-bi`.`edgeworker_raw`.`worker_deployment_branch` b 
+      ON d.deployment_id = b.deployment_id AND d.account_id = b.account_id
+    WHERE d.created_on >= '2024-12-01'
+    GROUP BY d.account_id, d.deployment_id
+    HAVING COUNT(b.branch_id) > 1
+  )
+  GROUP BY account_id
 )
 GROUP BY 1
 ORDER BY 1
 ```
 </details>
 
-| Usage | Accounts |
-| --- | --- |
-| 1 time only | 123,130 (100%) |
+| Usage | Accounts | % |
+| --- | --- | --- |
+| 1 time | 1,888 | 51.7% |
+| 2-5 times | 1,304 | 35.7% |
+| 6-10 times | 159 | 4.4% |
+| 11-50 times | 158 | 4.3% |
+| 50+ times | 142 | 3.9% |
 
-**100% of users only use gradual deployments once.** This suggests:
-- They try it, don't like it, and go back to regular deploys
-- They don't realize they can use it again
-- The feature doesn't fit their workflow
+**Insights:**
+- **51.7%** try it once, but **48.3% are repeat users**
+- **~300 accounts (8.2%)** are power users (11+ times)
+- **142 accounts** use it 50+ times - heavy adopters who rely on the feature
+- Once users understand the feature, many continue using it
 
 ### Finding 3: Percentage Split Patterns
 
@@ -351,14 +364,14 @@ ORDER BY 1
 - Monthly unique accounts have plateaued despite growing deployment counts
 
 ### Problem 2: UI Confusion - ✅ PARTIALLY VALIDATED
-- **100% of users only try it once** - zero repeat users
 - **86% of active gradual deployments never complete** (stay split)
 - **24% of attempts end in 100/0** (abandoned before any traffic shift)
-- **BUT:** Users who engage correctly use the right patterns (90/10, 95.8% current→new)
+- **BUT:** 48.3% of users come back and use it again
+- **AND:** Users who engage correctly use the right patterns (90/10, 95.8% current→new)
 
 ### Recommendations
 1. **Discoverability**: Surface gradual deployments more prominently in the deployment UI
 2. **Completion flow**: Add prompts/reminders to complete rollouts that are stuck
 3. **Onboarding**: Add tooltips explaining the workflow when users start a gradual deployment
 4. **Enterprise outreach**: Consider targeted enablement for contract customers
-5. **Retention**: Investigate why 100% of users only try it once
+5. **Investigate drop-off**: Why do 51.7% only try once? What's the barrier to repeat usage?
